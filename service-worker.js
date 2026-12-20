@@ -1,8 +1,8 @@
-const CACHE_NAME = 'smart-ledger-pwa-v10';
+const CACHE_NAME = 'smart-ledger-pwa-v12';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=10',
+  './styles.css?v=12',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

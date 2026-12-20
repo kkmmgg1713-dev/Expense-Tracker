@@ -259,3 +259,25 @@ test('late completion from a previous login session cannot replace current data'
     complete(); await saving;
     assert.equal(a.run('currentData.months[currentMonth].income[0].amount'), 999);
 });
+
+test('numpad enters refunds with the sign toggle and never applies a bare minus', () => {
+    const a = app();
+    a.run(`currentData.months[currentMonth].variable=[{id:'a',amount:0}];
+        globalThis.amountInput={value:'0',dispatchEvent(){ updateData('variable',0,'amount',this.value); }};
+        openNumpad(amountInput); numpadToggleSign(); numpadInput('3'); numpadInput('000'); applyNumpad();`);
+    assert.equal(a.run('currentData.months[currentMonth].variable[0].amount'), -3000);
+    a.run("amountInput.value='-3,000'; openNumpad(amountInput); numpadBack(); numpadBack(); numpadBack(); numpadBack();");
+    assert.equal(a.element('numpadDisplay').textContent, '-0');
+    a.run('applyNumpad();');
+    assert.equal(a.run('currentData.months[currentMonth].variable[0].amount'), 0);
+    assert.equal(a.run('Object.is(getNumpadNumber(), -0)'), false);
+    assert.equal(a.alerts.length, 0);
+});
+
+test('numpad ignores a leading 000 and keeps decimals from the calculator', () => {
+    const a = app();
+    a.run("openNumpad({value:'0'}); numpadInput('000');");
+    assert.equal(a.run('numpadValue'), '0');
+    a.run("openNumpad({value:'1,234.5'}); numpadBack();");
+    assert.equal(a.run('getNumpadNumber()'), 1234);
+});
