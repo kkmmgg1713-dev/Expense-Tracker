@@ -17,7 +17,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script
         src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-    <link rel="stylesheet" href="./styles.css?v=12">
+    <link rel="stylesheet" href="./styles.css?v=13">
 </head>
 
 <body>
@@ -1002,13 +1002,12 @@
                 return `<div class="budget-item ${warnCls}">
                 <div class="budget-top">
                     <input type="text" class="budget-name" value="${escapeHtml(b.name)}" onchange="renameCategory(${i},this.value)">
-                    ${badge}
                     <input type="text" class="budget-amt-input" value="${(b.amount || 0).toLocaleString()}" onfocus="handleAmountFocus(this)" onblur="formatNumber(this)" oninput="formatNumber(this);updateBudgetAmount(${i},this.value,true)" onchange="updateBudgetAmount(${i},this.value)">
                     <button class="btn-del btn-sm" onclick="deleteCategory(${i})" aria-label="${escapeHtml(b.name)} 예산 항목 삭제"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"></path></svg></button>
                 </div>
                 <div class="budget-bar-wrap"><div class="budget-bar" style="width:${Math.min(pct, 100)}%;background:${barColor}"></div></div>
                 <div class="budget-info">
-                    <span>사용 ${spent.toLocaleString()}원</span>
+                    <span>사용 ${spent.toLocaleString()}원${badge}</span>
                     <span class="${bal < 0 ? 'budget-over' : ''}">잔액 ${bal.toLocaleString()}원</span>
                 </div>
             </div>`;
