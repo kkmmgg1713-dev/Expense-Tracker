@@ -17,7 +17,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script
         src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-    <link rel="stylesheet" href="./styles.css?v=13">
+    <link rel="stylesheet" href="./styles.css?v=14">
 </head>
 
 <body>
@@ -1095,7 +1095,7 @@
                 <div class="section-body" id="sec-${conf.id}">
                     ${list.map((row, i) => {
                     const hasNote = !!(row.note && row.note.trim());
-                    return `<div class="row-item">
+                    return `<div class="row-item ${conf.hasCat ? '' : 'single-line'}">
                         <div class="row-fields ${conf.hasCat ? '' : 'no-category'}">
                             <input type="text" value="${escapeHtml(row.item || '')}" placeholder="사용내역" aria-label="${escapeHtml(conf.title)} ${i + 1}번 항목명" style="text-align:left" oninput="updateData('${conf.id}',${i},'item',this.value,true)" onchange="updateData('${conf.id}',${i},'item',this.value)">
                             ${conf.hasCat ? `<select onchange="updateData('${conf.id}',${i},'category',this.value)">

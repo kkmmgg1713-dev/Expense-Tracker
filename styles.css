@@ -114,10 +114,31 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .section-body.collapsed { display: none; }
 #monthlyAmountSummary { padding: 4px 24px 18px; }
 .empty-state { padding: 40px 16px; text-align: center; color: var(--text-sub); font-size: 15px; }
+/* Compact home cards; the ID keeps these ahead of the breakpoint paddings. */
+#tab-home.active { gap: 12px; }
+#tab-home .monthly-balance-card, #tab-home .yearly-dashboard { padding: 14px 18px; }
+#tab-home .dash-title { margin-bottom: 4px; font-size: 14px; line-height: 1.4; }
+#tab-home .monthly-balance-value { margin-bottom: 2px; font-size: 28px; line-height: 1.3; }
+#tab-home .balance-caption { margin-bottom: 8px; line-height: 1.4; }
+#tab-home .monthly-metrics { padding-top: 8px; }
+#tab-home :is(.metric-label, .dash-label) { margin-bottom: 0; font-size: 13px; line-height: 1.4; }
+#tab-home :is(.metric-value, .dash-value) { font-size: 17px; line-height: 1.4; }
+#tab-home .dash-grid { gap: 6px 18px; }
+#tab-home .dash-item { padding: 0; }
+#tab-home .section-hdr { padding: 7px 16px; }
+#tab-home .section-hdr-left { font-size: 15px; }
+#tab-home .section-hdr .btn { min-height: 30px; padding: 3px 10px; }
+#tab-home #monthlyAmountSummary { padding: 0 16px 8px; }
+#tab-home .amount-summary-row { padding: 6px 0; line-height: 1.4; }
+#tab-home .amount-summary-row > :last-child { font-size: 15px; }
+#tab-home .amount-summary-row small { display: inline; margin: 0 0 0 6px; font-size: 12px; }
+#tab-home #monthlyAmountSummary .report-total { margin-top: 4px; padding: 6px 12px; }
+#tab-home #monthlyAmountSummary .report-total strong { font-size: 17px; }
 /* Budget */
-.budget-summary-row { padding: 17px 24px; border-bottom: 1px solid #edf1ee; }
+.budget-summary-row { padding: 6px 16px; border-bottom: 1px solid #edf1ee; }
 .budget-summary-row:last-child { border: 0; }
-.budget-summary-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.budget-summary-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; line-height: 1.4; }
+.budget-summary-row .budget-bar-wrap { height: 4px; margin-top: 4px; }
 .budget-summary-name { font-size: 15px; font-weight: 600; }
 .budget-summary-amount { font-size: 13px; color: var(--text-sub); font-variant-numeric: tabular-nums; }
 .budget-bar-wrap { height: 6px; margin-top: 12px; background: #edf1ee; border-radius: 6px; overflow: hidden; }
@@ -140,12 +161,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 /* Inputs and transaction cards */
 #tab-detail.active { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
 #tab-detail > .section-card { margin: 0; }
-#tab-detail .section-hdr { padding: 10px 12px; gap: 6px 10px; }
+#tab-detail .section-hdr { padding: 5px 12px; gap: 6px 10px; }
 #tab-detail .section-hdr-left { font-size: 14px; }
 #tab-detail .section-hdr-right { font-size: 13px; }
-#tab-detail .btn-add { min-height: 36px; padding: 7px 12px; font-size: 13px; }
-#tab-detail input, #tab-detail select { min-height: 32px; height: 32px; padding: 5px 8px; border-radius: 7px; font-size: 13px; line-height: 1.5; }
-#tab-detail .row-icon-btn { width: 32px; height: 32px; border-radius: 8px; }
+#tab-detail .btn-add { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+#tab-detail input, #tab-detail select { min-height: 30px; height: 30px; padding: 3px 8px; border-radius: 7px; font-size: 13px; line-height: 1.5; }
+#tab-detail .row-icon-btn { width: 32px; height: 30px; border-radius: 8px; }
 #tab-detail .row-icon-btn svg { width: 17px; height: 17px; }
 .sec-income { --section-accent: #087f63; --section-tint: #edf8f2; }
 .sec-variable { --section-accent: #b16920; --section-tint: #fff7eb; }
@@ -154,12 +175,24 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .sec-assets { --section-accent: #287d88; --section-tint: #eff8f9; }
 .section-card[class*='sec-'] .section-hdr { border-top: 3px solid var(--section-accent); }
 .section-card[class*='sec-'] .section-hdr-right { color: var(--section-accent); }
-.row-item { display: flex; flex-direction: column; gap: 5px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.row-item { display: flex; flex-direction: column; gap: 4px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
 .row-item:last-child { border-bottom: 0; }
 .row-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .row-fields.no-category { grid-template-columns: minmax(0, 1fr); }
 .row-amount-line { display: flex; align-items: center; gap: 6px; }
 #tab-detail .row-amount-line > input { min-width: 0; flex: 1; font-size: 14px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; background: #fff; }
+/* One line when there is no category, or when the card is wide enough for all fields. */
+.row-item.single-line { flex-flow: row wrap; }
+.row-item.single-line > * { flex: 1 0 100%; min-width: 0; }
+.row-item.single-line > .row-fields { flex: 1 1 0; }
+.row-item.single-line > .row-amount-line { flex: 0 0 198px; }
+#tab-detail .section-body { container-type: inline-size; }
+@container (min-width: 440px) {
+    .row-item { flex-flow: row wrap; }
+    .row-item > * { flex: 1 0 100%; min-width: 0; }
+    .row-item > .row-fields { flex: 1 1 0; }
+    .row-item > .row-amount-line { flex: 0 0 198px; }
+}
 /* CSS-only highlighting keeps focused inputs and open dropdowns intact. */
 #tab-detail .row-amount-line > input.amount-zero {
     color: #85520f; border-color: #d9a441; background: #fff7df;
@@ -182,8 +215,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .note-row input { font-size: 12px !important; background: #fffdf5; }
 /* iOS Safari zooms into any focused field under 16px; touch screens get 16px fields. */
 @media (hover: none) and (pointer: coarse) {
-    #tab-detail input, #tab-detail select, #tab-detail .note-row input { min-height: 36px; height: 36px; font-size: 16px !important; line-height: 1.25; }
-    #tab-detail .row-icon-btn { width: 36px; height: 36px; }
+    #tab-detail input, #tab-detail select, #tab-detail .note-row input { min-height: 32px; height: 32px; font-size: 16px !important; line-height: 1.25; }
+    #tab-detail .row-icon-btn { width: 34px; height: 32px; }
 }
 /* Buttons */
 .btn, .btn-edit, .btn-del { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding: 10px 16px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 600; }
