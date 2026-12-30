@@ -338,3 +338,59 @@ test('a finished save shows its time and stays shown while a field has focus', a
     assert.match(a.element('authStatus').textContent, /^저장 완료/);
     assert.equal(a.run('localDataDirty'), false);
 });
+
+function recurringApp(thisMonth) {
+    const a = app();
+    a.run(`getThisMonth = () => '${thisMonth}';
+        currentData.recurringRules=[{id:'pay',section:'personal',item:'용돈',category:'식비',amount:400000,note:''},
+            {id:'water',section:'common',item:'수도',category:'주거/통신',amount:30000,note:''},
+            {id:'rent',section:'common',item:'월세',category:'주거/통신',amount:500000,note:''}];`);
+    return a;
+}
+
+test('the allowance follows the number of Mondays from 2027 only', () => {
+    const a = recurringApp('2028-12');
+    const pay = mk => { a.run(`applyRecurringToMonth('${mk}')`); return a.run(`currentData.months['${mk}'].personal[0].amount`); };
+    assert.deepEqual(['2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-05', '2028-02'].map(pay),
+        [400000, 400000, 400000, 400000, 500000, 500000, 400000]);
+    for (let m = 1; m <= 12; m++) {
+        let mondays = 0;
+        for (let d = 1; d <= new Date(2027, m, 0).getDate(); d++) if (new Date(2027, m - 1, d).getDay() === 1) mondays++;
+        assert.equal(a.run(`countWeekday('2027-${String(m).padStart(2, '0')}', 1)`), mondays);
+    }
+    assert.equal(a.run("getRuleAmount({item:'부모님 용돈',amount:300000},'2027-03')"), 300000);
+});
+
+test('water repeats in odd months only and editing the rule keeps past even-month rows', () => {
+    const a = recurringApp('2027-03');
+    a.run("ensureMonth('2026-12'); currentData.months['2026-12'].common=[{id:'old',item:'수도',amount:28000,recurringRuleId:'water'}]; ['2027-01','2027-02','2027-03'].forEach(applyRecurringToMonth);");
+    const count = mk => a.run(`currentData.months['${mk}'].common.filter(r=>r.recurringRuleId==='water').length`);
+    assert.deepEqual(['2027-01', '2027-02', '2027-03'].map(count), [1, 0, 1]);
+    a.run('syncRecurringRows(currentData.recurringRules[1]);');
+    assert.equal(count('2026-12'), 1);
+    assert.equal(a.run("isOddMonthRule({section:'common',item:'가스/수도'})"), false);
+});
+
+test('future months stay empty, and only untouched rows generated earlier are removed', () => {
+    const a = recurringApp('2026-12');
+    assert.equal(a.run("applyRecurringToMonth('2027-01')"), 0);
+    a.run(`ensureMonth('2027-03'); ensureMonth('2026-12');
+        const gen=(mk,over)=>({id:'recurring:'+mk+':rent',item:'월세',category:'주거/통신',amount:500000,note:'',recurringRuleId:'rent',...over});
+        currentData.months['2027-03'].common=[gen('2027-03'),{id:'mine',item:'직접 입력',amount:1}];
+        currentData.months['2027-03'].personal=[{id:'recurring:2027-03:pay',item:'용돈',category:'식비',amount:400000,note:'',recurringRuleId:'pay'}];
+        ensureMonth('2027-04'); currentData.months['2027-04'].common=[gen('2027-04',{amount:510000})];
+        currentData.months['2026-12'].common=[gen('2026-12')];`);
+    assert.equal(a.run('removeFutureRecurringRows()'), 2);
+    assert.deepEqual(a.json("currentData.months['2027-03'].common.map(r=>r.id)"), ['mine']);
+    assert.equal(a.run("currentData.months['2027-04'].common.length"), 1);
+    assert.equal(a.run("currentData.months['2026-12'].common.length"), 1);
+    a.run("getThisMonth = () => '2027-03'; applyRecurringToMonth('2027-03');");
+    assert.equal(a.run("currentData.months['2027-03'].personal[0].amount"), 500000);
+});
+
+test('copying the previous month recalculates the allowance and skips even-month water', () => {
+    const a = recurringApp('2027-04');
+    a.run("applyRecurringToMonth('2027-03'); currentMonth='2027-04'; ensureMonth(currentMonth); copyPrevMonth();");
+    assert.equal(a.run('currentData.months[currentMonth].personal[0].amount'), 400000);
+    assert.deepEqual(a.json('currentData.months[currentMonth].common.map(r=>r.item)'), ['월세']);
+});

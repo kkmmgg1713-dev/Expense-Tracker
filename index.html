@@ -344,6 +344,7 @@
                 <ul>
                     <li>[더보기] → 전월 데이터 복사로 지난달 내역을 복사</li>
                     <li>[더보기] → 반복 내역 설정으로 매월 자동 생성 (내역을 눌러 연 편집 화면에서도 설정 가능)</li>
+                    <li>반복 내역은 그 달이 되면 들어갑니다. 공통 고정비의 수도는 홀수 달에만, 용돈 40만원은 2027년부터 월요일 수 × 10만원으로 들어갑니다.</li>
                     <li>[차트] 탭에서 시각화된 분석을 확인하세요.</li>
                 </ul>
                 <h3>5. 앱 설치</h3>
@@ -599,10 +600,10 @@
 
         function initCurrentView(openThisMonth = true) {
             normalizeLedgerData();
-            if (openThisMonth || !isValidMonth(currentMonth)) { const t = new Date(); currentMonth = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; }
+            if (openThisMonth || !isValidMonth(currentMonth)) currentMonth = getThisMonth();
             document.getElementById('monthPicker').value = currentMonth;
             updateMonthText();
-            const c = applyRecurringToMonth(currentMonth); if (c > 0) saveData();
+            const c = removeFutureRecurringRows() + applyRecurringToMonth(currentMonth); if (c > 0) saveData();
             render();
         }
         function init() {
@@ -983,8 +984,42 @@
             const e = isValidMonth(rule.endMonth) ? rule.endMonth : '';
             if (s && mk < s) return false; if (e && mk > e) return false; return true;
         }
+        function getThisMonth() { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; }
+        // The water bill comes every other month. Combined names such as "가스/수도" stay monthly.
+        function isOddMonthRule(rule) {
+            const name = String(rule.item || '').replace(/\s/g, '');
+            return rule.section === 'common' && /^(상|하|상하)?수도(?!권)/.test(name) && !/[\/,+·&]/.test(name);
+        }
+        function runsInMonth(rule, mk) { return isRuleActive(rule, mk) && (!isOddMonthRule(rule) || Number(mk.slice(5)) % 2 === 1); }
+        // The 400,000 won allowance is really 100,000 a week, so from 2027 it follows the number of paydays.
+        const ALLOWANCE_WEEKDAY = 1; // 0 = Sunday, 1 = Monday, ... 6 = Saturday
+        function isWeeklyAllowance(rule) { return String(rule.item || '').includes('용돈') && Number(rule.amount) === 400000; }
+        function countWeekday(mk, weekday) {
+            const [y, m] = mk.split('-').map(Number);
+            const firstDate = 1 + (weekday - new Date(y, m - 1, 1).getDay() + 7) % 7;
+            return Math.floor((new Date(y, m, 0).getDate() - firstDate) / 7) + 1;
+        }
+        function getRuleAmount(rule, mk) {
+            return isWeeklyAllowance(rule) && mk >= '2027-01' ? 100000 * countWeekday(mk, ALLOWANCE_WEEKDAY) : Number(rule.amount) || 0;
+        }
+        // Earlier versions filled in months ahead of time. Untouched rows go; they return when the month comes.
+        function removeFutureRecurringRows() {
+            const thisMonth = getThisMonth(); let removed = 0;
+            Object.keys(currentData.months).filter(mk => mk > thisMonth).forEach(mk => SECTIONS.forEach(s => {
+                const list = currentData.months[mk][s] || [];
+                const kept = list.filter(row => {
+                    const rule = row.recurringRuleId && currentData.recurringRules.find(r => String(r.id) === String(row.recurringRuleId));
+                    return !(rule && rule.section === s && row.id === `recurring:${mk}:${rule.id}`
+                        && ['item', 'category', 'note'].every(f => String(row[f] || '') === String(rule[f] || ''))
+                        && [Number(rule.amount) || 0, getRuleAmount(rule, mk)].includes(row.amount));
+                });
+                removed += list.length - kept.length;
+                currentData.months[mk][s] = kept;
+            }));
+            return removed;
+        }
         function applyRecurringToMonth(mk) {
-            if (!isValidMonth(mk)) return 0;
+            if (!isValidMonth(mk) || mk > getThisMonth()) return 0;
             if (!Array.isArray(currentData.recurringRules) || currentData.recurringRules.length === 0) return 0;
             ensureMonth(mk); let added = 0;
             const skipped = new Set(Array.isArray(currentData.recurringSkips?.[mk]) ? currentData.recurringSkips[mk].map(String) : []);
@@ -992,18 +1027,18 @@
                 if (!r || !SECTIONS.includes(r.section)) return;
                 if (!String(r.item || '').trim()) return;
                 if (!r.id) r.id = createRuleId();
-                if (!isRuleActive(r, mk)) return;
+                if (!runsInMonth(r, mk)) return;
                 if (skipped.has(String(r.id))) return;
                 const list = currentData.months[mk][r.section];
                 if (list.some(row => String(row.recurringRuleId || '') === String(r.id))) return;
-                list.push({ id: `recurring:${mk}:${r.id}`, item: String(r.item || ''), category: String(r.category || ''), amount: Number(r.amount) || 0, note: String(r.note || ''), recurringRuleId: String(r.id) });
+                list.push({ id: `recurring:${mk}:${r.id}`, item: String(r.item || ''), category: String(r.category || ''), amount: getRuleAmount(r, mk), note: String(r.note || ''), recurringRuleId: String(r.id) });
                 added++;
             }); return added;
         }
         function applyRecurringRulesForCurrentMonth(showAlert = false, commit = false) {
             const c = applyRecurringToMonth(currentMonth);
             if (c > 0 && commit) { saveData(); render(); }
-            if (showAlert) { if (c > 0) alert(`반복 내역 ${c}건 적용`); else alert('적용할 반복 내역 없음'); }
+            if (showAlert) { if (c > 0) alert(`반복 내역 ${c}건 적용`); else alert(currentMonth > getThisMonth() ? '반복 내역은 그 달이 되면 자동으로 들어갑니다.' : '적용할 반복 내역 없음'); }
             return c;
         }
 
@@ -1343,8 +1378,13 @@
                     copied[section] = (currentData.months[pk][section] || []).filter(row => {
                         if (!row.recurringRuleId) return true;
                         const rule = currentData.recurringRules.find(r => String(r.id) === String(row.recurringRuleId));
-                        return rule && isRuleActive(rule, currentMonth) && !(currentData.recurringSkips[currentMonth] || []).includes(String(rule.id));
-                    }).map(row => ({ ...cloneData(row), id: row.recurringRuleId ? `recurring:${currentMonth}:${row.recurringRuleId}` : createRowId() }));
+                        return rule && currentMonth <= getThisMonth() && runsInMonth(rule, currentMonth) && !(currentData.recurringSkips[currentMonth] || []).includes(String(rule.id));
+                    }).map(row => {
+                        if (!row.recurringRuleId) return { ...cloneData(row), id: createRowId() };
+                        const rule = currentData.recurringRules.find(r => String(r.id) === String(row.recurringRuleId));
+                        const amount = row.amount === getRuleAmount(rule, pk) ? getRuleAmount(rule, currentMonth) : row.amount;
+                        return { ...cloneData(row), amount, id: `recurring:${currentMonth}:${row.recurringRuleId}` };
+                    });
                 });
                 currentData.months[currentMonth] = copied;
                 applyRecurringToMonth(currentMonth); saveData(); render();
@@ -1451,7 +1491,7 @@
             el.innerHTML = rules.map((r, i) => {
                 const sl = SEC_LABELS[r.section] || r.section; const st = isValidMonth(r.startMonth) ? r.startMonth : '즉시'; const et = isValidMonth(r.endMonth) ? r.endMonth : '무기한';
                 return `<div class="rec-item"><div class="rec-item-header"><strong>[${escapeHtml(sl)}] ${escapeHtml(r.item || '')}</strong><div class="rec-item-actions"><button class="btn-edit" onclick="editRecRule(${i})">수정</button><button class="btn-del" onclick="deleteRecRule(${i})">삭제</button></div></div>
-            <div class="rec-meta">금액: ${(Number(r.amount) || 0).toLocaleString()}원 / ${st}~${et}${r.category ? ' / ' + escapeHtml(r.category) : ''}${r.note ? '<br>비고: ' + escapeHtml(r.note) : ''}</div></div>`;
+            <div class="rec-meta">금액: ${(Number(r.amount) || 0).toLocaleString()}원 / ${st}~${et}${r.category ? ' / ' + escapeHtml(r.category) : ''}${isOddMonthRule(r) ? '<br>홀수 달에만 반복' : ''}${isWeeklyAllowance(r) ? `<br>2027년부터 주 10만원 × 그 달의 ${'일월화수목금토'[ALLOWANCE_WEEKDAY]}요일 수` : ''}${r.note ? '<br>비고: ' + escapeHtml(r.note) : ''}</div></div>`;
             }).join('');
         }
         function resetRecurringForm() {
@@ -1495,7 +1535,7 @@
                     if (!linked && found) linked = found;
                 });
                 if (linked && isRuleActive(rule, mk)) {
-                    Object.assign(linked, { item: rule.item, category: rule.category, amount: rule.amount, note: rule.note, recurringRuleId: rid });
+                    Object.assign(linked, { item: rule.item, category: rule.category, amount: getRuleAmount(rule, mk), note: rule.note, recurringRuleId: rid });
                     md[rule.section].push(linked);
                 }
             });
@@ -1521,7 +1561,7 @@
                     const sourceIndex = Array.isArray(sourceList) ? sourceList.findIndex(r => String(r.id || '') === pendingRecurringSource.rowId) : -1;
                     if (sourceIndex >= 0 && isRuleActive(newRule, pendingRecurringSource.month)) {
                         const sourceRow = sourceList.splice(sourceIndex, 1)[0];
-                        Object.assign(sourceRow, { item, category: cat, amount: amt, note, recurringRuleId: newRule.id });
+                        Object.assign(sourceRow, { item, category: cat, amount: getRuleAmount(newRule, pendingRecurringSource.month), note, recurringRuleId: newRule.id });
                         currentData.months[pendingRecurringSource.month][sec].push(sourceRow);
                     }
                 }
