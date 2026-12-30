@@ -277,6 +277,18 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .settings-arrow { font-size: 24px; color: #81948c; }
 .settings-item.danger .settings-icon { color: var(--expense); background: #fff0ed; }
 .settings-item.danger strong { color: var(--expense); }
+/* Text commands */
+.duet-form { display: grid; gap: 14px; }
+.duet-form label, .duet-form summary { font-size: 14px; font-weight: 600; color: var(--text-sub); }
+.duet-form summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.duet-form textarea { width: 100%; min-height: 130px; resize: vertical; }
+.duet-form .btn:disabled { opacity: .45; cursor: not-allowed; }
+.duet-result:empty { display: none; }
+.duet-result { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: #fff; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.duet-result ul { margin: 8px 0 0; padding-left: 18px; }
+.duet-result small { display: block; color: #8a5a12; }
+.duet-error { display: block; color: var(--expense); }
+.duet-text { margin: 10px 0 0; padding: 14px; border-radius: 12px; background: #fff; border: 1px solid var(--border); font: inherit; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* Navigation has its own reserved space; it never covers the last row. */
 .bottom-nav { position: fixed; z-index: 100; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; width: min(460px, calc(100% - 32px)); min-height: var(--bottom-nav-h); padding: 7px; border: 1px solid #dbe5df; border-radius: 22px; background: #fff; box-shadow: 0 8px 30px rgb(23 60 48 / 12%); }
 .nav-item { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; gap: 4px; padding: 7px 4px; color: #6b7b73; border: 0; border-radius: 15px; background: transparent; }
