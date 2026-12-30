@@ -17,7 +17,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script
         src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-    <link rel="stylesheet" href="./styles.css?v=15">
+    <link rel="stylesheet" href="./styles.css?v=16">
 </head>
 
 <body>
@@ -230,7 +230,7 @@
                 <div class="recurring-two-col">
                     <input type="text" id="recItem" placeholder="항목명">
                     <select id="recCategory">
-                        <option value="">카테고리(선택)</option>
+                        <option value="">카테고리 (지출은 필수)</option>
                     </select>
                 </div>
                 <input type="text" id="recAmount" class="input-amount" placeholder="금액"
@@ -334,7 +334,8 @@
                 </ul>
                 <h3>3. 수입/지출 입력</h3>
                 <ul>
-                    <li>[내역] 탭에서 수입/지출 내역을 입력합니다.</li>
+                    <li>[내역] 탭에서 항목을 누르면 편집이 열리고, [완료]를 누르면 한 줄로 접힙니다.</li>
+                    <li>지출은 예산구분을 골라야 예산과 요약에 제대로 집계됩니다.</li>
                     <li>금액 칸을 누르면 숫자패드가 열립니다. ± 버튼으로 환불 같은 음수 금액을 입력할 수 있습니다.</li>
                     <li>금액 옆 계산기 버튼으로 계산 후 자동입력이 가능합니다.</li>
                     <li>팝업은 바깥 어두운 영역을 누르거나 Esc 키로 닫을 수 있습니다.</li>
@@ -342,7 +343,7 @@
                 <h3>4. 편리한 기능</h3>
                 <ul>
                     <li>[더보기] → 전월 데이터 복사로 지난달 내역을 복사</li>
-                    <li>[더보기] → 반복 내역 설정으로 매월 자동 생성 (내역의 ⋯ 버튼에서도 설정 가능)</li>
+                    <li>[더보기] → 반복 내역 설정으로 매월 자동 생성 (내역을 눌러 연 편집 화면에서도 설정 가능)</li>
                     <li>[차트] 탭에서 시각화된 분석을 확인하세요.</li>
                 </ul>
                 <h3>5. 앱 설치</h3>
@@ -389,6 +390,7 @@
         let localDataDirty = false;
         let syncSession = 0;
         let cloudSaveInFlight = null;
+        let lastCloudSavedAt = '';
         const pendingCloudUpdates = [];
         let editorPointerDown = false;
         const SECTIONS = ['income', 'variable', 'personal', 'common'];
@@ -408,7 +410,12 @@
         function isMonthInYear(monthKey, year) { return isValidMonth(monthKey) && monthKey.slice(0, 4) === String(year); }
         function toFiniteNumber(value) { const n = Number(typeof value === 'string' ? value.replace(/,/g, '') : value); return Number.isFinite(n) ? n : 0; }
         function cloneData(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
-        function sameData(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+        // Firestore returns map keys in its own order, so key order must not count as a difference.
+        function stableJson(value) {
+            return JSON.stringify(value, (key, v) => v && typeof v === 'object' && !Array.isArray(v)
+                ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+        }
+        function sameData(a, b) { return stableJson(a) === stableJson(b); }
         function normalizeRow(row) {
             const source = row && typeof row === 'object' && !Array.isArray(row) ? row : {};
             return {
@@ -516,17 +523,21 @@
         function mergeMonth(base = {}, local = {}, remote = {}) {
             const merged = {};
             SECTIONS.forEach(section => { merged[section] = mergeIdArray(base?.[section], local?.[section], remote?.[section]); });
+            // Older months carry an unused assets list; keep it so a merge never looks like a change.
+            const legacyAssets = local?.assets ?? remote?.assets;
+            if (legacyAssets !== undefined) merged.assets = cloneData(legacyAssets);
             return merged;
         }
         function mergeLedgerData(base, local, remote) {
             const b = base || createDefaultLedgerData(), l = local || createDefaultLedgerData(), r = remote || createDefaultLedgerData();
+            const lastViewedMonth = mergeScalar(b.lastViewedMonth || '', l.lastViewedMonth || '', r.lastViewedMonth || '');
             return {
                 budgets: mergeKeyedObject(b.budgets, l.budgets, r.budgets),
                 months: mergeKeyedObject(b.months, l.months, r.months, mergeMonth),
                 assets: mergeIdArray(b.assets, l.assets, r.assets),
                 recurringRules: mergeIdArray(b.recurringRules, l.recurringRules, r.recurringRules),
                 recurringSkips: mergeKeyedObject(b.recurringSkips, l.recurringSkips, r.recurringSkips),
-                lastViewedMonth: mergeScalar(b.lastViewedMonth || '', l.lastViewedMonth || '', r.lastViewedMonth || '')
+                ...(lastViewedMonth ? { lastViewedMonth } : {})
             };
         }
         function normalizedCopy(data) {
@@ -586,10 +597,9 @@
             SECTIONS.forEach(s => { if (!Array.isArray(currentData.months[mk][s])) currentData.months[mk][s] = []; });
         }
 
-        function initCurrentView(useSavedMonth = true) {
+        function initCurrentView(openThisMonth = true) {
             normalizeLedgerData();
-            if (useSavedMonth && isValidMonth(currentData.lastViewedMonth)) currentMonth = currentData.lastViewedMonth;
-            else if (!isValidMonth(currentMonth)) { const t = new Date(); currentMonth = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; }
+            if (openThisMonth || !isValidMonth(currentMonth)) { const t = new Date(); currentMonth = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; }
             document.getElementById('monthPicker').value = currentMonth;
             updateMonthText();
             const c = applyRecurringToMonth(currentMonth); if (c > 0) saveData();
@@ -755,7 +765,7 @@
 
         // Keep both the DOM and its row indexes stable while a control is in use.
         function isEditorActive() {
-            return editorPointerDown || !!document.activeElement?.matches('input, select, textarea, [contenteditable="true"]')
+            return editorPointerDown || !!document.activeElement?.matches('input:not([readonly]), select, textarea, [contenteditable="true"]')
                 || !!document.querySelector('.modal-overlay.active, .numpad-overlay.active');
         }
         function applyCloudUpdateWhenIdle(update) {
@@ -788,6 +798,7 @@
             cloudSyncEnabled = false;
             cloudBooted = false;
             lastSyncedData = null;
+            lastCloudSavedAt = '';
             localDataDirty = false;
         }
 
@@ -832,7 +843,9 @@
                         lastSyncedData = cloneData(remote);
                         writeLocalLedgerBackup();
                         setAppVisible(true);
-                        setAuthUi('signed-in', currentUser, `실시간 동기화 중입니다. 계정: ${getUserSyncLabel(currentUser)} / 수신 ${getSyncTimeText()}`);
+                        // Our own save coming back must not replace the "saved" message.
+                        if (cloudBooted && lastCloudSavedAt && payload.updatedBy === SYNC_CLIENT_ID) showCloudSaved();
+                        else setAuthUi('signed-in', currentUser, `실시간 동기화 중입니다. 계정: ${getUserSyncLabel(currentUser)} / 수신 ${getSyncTimeText()}`);
                         // A save acknowledgement with unchanged data must not replace inputs.
                         if (!cloudBooted || !sameData(previousData, currentData)) initCurrentView(!cloudBooted);
                         cloudBooted = true;
@@ -856,9 +869,20 @@
             }
         }
 
+        function showCloudSaved() {
+            setAuthUi('signed-in', currentUser, `저장 완료 ${lastCloudSavedAt} / 계정: ${getUserSyncLabel(currentUser)}`);
+        }
+        function showSaveWaiting() {
+            setAuthUi('signed-in', currentUser, '이 기기에 저장했습니다. 입력을 마치면 클라우드에도 저장합니다.');
+        }
         function queueCloudSave() {
             if (!cloudSyncEnabled || !cloudBooted || !firebaseServices || !currentUser) return;
             if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+            cloudSaveTimer = null;
+            if (navigator.onLine === false) {
+                setAuthUi('signed-in', currentUser, '오프라인입니다. 이 기기에 저장했고, 인터넷에 연결되면 클라우드에 저장합니다.');
+                return;
+            }
             setAuthUi('signed-in', currentUser, `클라우드 저장 중... 계정: ${getUserSyncLabel(currentUser)}`);
             cloudSaveTimer = setTimeout(saveCloudData, 300);
         }
@@ -866,7 +890,7 @@
         async function saveCloudData() {
             if (!cloudSyncEnabled || !cloudBooted || !firebaseServices || !currentUser || cloudSaveInFlight !== null) return;
             // Apply queued remote changes before taking the next merge baseline.
-            if (pendingCloudUpdates.length) return;
+            if (pendingCloudUpdates.length) { showSaveWaiting(); return; }
             if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
             cloudSaveTimer = null;
             const session = syncSession;
@@ -891,6 +915,7 @@
                     }, { merge: true });
                 });
                 if (session !== syncSession) return;
+                lastCloudSavedAt = getSyncTimeText();
                 const finishSave = () => {
                     if (session !== syncSession) return;
                     const latestLocal = cloneData(currentData);
@@ -898,6 +923,7 @@
                     lastSyncedData = cloneData(committedData);
                     localDataDirty = !sameData(currentData, committedData);
                     writeLocalLedgerBackup();
+                    if (!localDataDirty) showCloudSaved();
                     if (!sameData(currentData, latestLocal)) render();
                 };
                 // Ordinary acknowledgements can finish immediately, even while typing.
@@ -905,7 +931,8 @@
                 if (sameData(merged, currentData) && !pendingCloudUpdates.length) finishSave();
                 else applyCloudUpdateWhenIdle(finishSave);
                 succeeded = true;
-                setAuthUi('signed-in', currentUser, `클라우드 저장 완료 ${getSyncTimeText()} / 계정: ${getUserSyncLabel(currentUser)}`);
+                if (sameData(currentData, localSnapshot)) showCloudSaved();
+                else if (pendingCloudUpdates.length) showSaveWaiting();
             } catch (err) {
                 if (session !== syncSession) return;
                 console.error('Cloud save failed', err);
@@ -914,7 +941,8 @@
             } finally {
                 if (session === syncSession) {
                     cloudSaveInFlight = null;
-                    if (succeeded && localDataDirty) queueCloudSave();
+                    // Queued updates finish first; flushPendingCloudUpdates then saves whatever is left.
+                    if (succeeded && localDataDirty && !pendingCloudUpdates.length) queueCloudSave();
                 }
             }
         }
@@ -937,6 +965,7 @@
             if (m > 12) { m = 1; y++; } else if (m < 1) { m = 12; y--; }
             currentMonth = `${y}-${String(m).padStart(2, '0')}`;
             document.getElementById('monthPicker').value = currentMonth;
+            openRowKey = null;
             updateMonthText(); applyRecurringToMonth(currentMonth); render();
             currentData.lastViewedMonth = currentMonth; saveData();
         }
@@ -944,6 +973,7 @@
             const selected = document.getElementById('monthPicker').value;
             if (!isValidMonth(selected)) { document.getElementById('monthPicker').value = currentMonth; return; }
             currentMonth = selected;
+            openRowKey = null;
             updateMonthText(); applyRecurringToMonth(currentMonth); render();
             currentData.lastViewedMonth = currentMonth; saveData();
         }
@@ -985,6 +1015,7 @@
             const navEl = el || document.querySelector(`.nav-item[data-tab="${tabId}"]`);
             if (navEl) navEl.classList.add('active');
             if (tabId === 'chart') { const y = currentMonth.split('-')[0]; document.getElementById('chartYearLabel').innerText = y; renderChart(currentChartType); }
+            if (tabId === 'detail' && openRowKey) { openRowKey = null; renderSections(); }
             if (tabId === 'more') renderAssets();
         }
 
@@ -1096,17 +1127,73 @@
         }
 
         // Sections (income/expense)
-        function toggleNote(secId, idx) {
-            const el = document.getElementById('note-' + secId + '-' + idx);
-            if (el) el.classList.toggle('show');
+        const CALC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"></rect><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"></path></svg>';
+        // Rows are one-line summaries; only the row named here ("section:id") shows its editor.
+        let openRowKey = null;
+        const collapsedSections = new Set();
+        function getRowList(sec) { return sec === 'assets' ? currentData.assets || [] : currentData.months[currentMonth][sec]; }
+        function needsCategory(sec, category) { return ['variable', 'personal', 'common'].includes(sec) && !String(category || '').trim(); }
+        function openRowEditor(sec, idx) {
+            const row = getRowList(sec)[idx]; if (!row) return;
+            openRowKey = `${sec}:${row.id}`;
+            renderSections();
+            const editor = document.getElementById(`row-${sec}-${idx}`);
+            editor?.focus({ preventScroll: true });
+            editor?.scrollIntoView?.({ block: 'nearest' });
         }
-        function toggleRowActions(secId, idx) {
-            const targetId = 'actions-' + secId + '-' + idx;
-            document.querySelectorAll('.row-more-actions.show').forEach(el => { if (el.id !== targetId) el.classList.remove('show'); });
-            document.querySelectorAll('.row-menu-btn[aria-expanded="true"]').forEach(btn => { if (btn.getAttribute('aria-controls') !== targetId) btn.setAttribute('aria-expanded', 'false'); });
-            const el = document.getElementById(targetId); if (!el) return;
-            const willShow = !el.classList.contains('show'); el.classList.toggle('show', willShow);
-            const btn = document.querySelector(`[aria-controls="${targetId}"]`); if (btn) btn.setAttribute('aria-expanded', String(willShow));
+        function closeRowEditor(sec, idx) {
+            const row = getRowList(sec)[idx];
+            const hasChoices = (currentData.budgets[currentMonth.slice(0, 4)] || []).length > 0;
+            if (row && needsCategory(sec, row.category) && hasChoices) {
+                alert('예산구분을 골라 주세요. 고르지 않으면 요약에서 "미분류"로 빠집니다.');
+                document.getElementById(`category-${sec}-${idx}`)?.focus();
+                return;
+            }
+            openRowKey = null;
+            renderSections();
+            document.getElementById(`row-${sec}-${idx}`)?.focus({ preventScroll: true });
+        }
+        function renderCategoryField(sec, row, i, yearCats) {
+            const known = !row.category || yearCats.some(b => b.name === row.category);
+            return `<select id="category-${sec}-${i}" required aria-label="예산구분" onchange="updateData('${sec}',${i},'category',this.value)">
+                                <option value="">예산구분 선택</option>
+                                ${known ? '' : `<option value="${escapeHtml(row.category)}" selected>${escapeHtml(row.category)} (예산에 없음)</option>`}
+                                ${yearCats.map(b => `<option value="${escapeHtml(b.name)}" ${row.category === b.name ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+                            </select>
+                            <p class="category-hint">예산구분을 골라 주세요. 비워 두면 요약에서 ‘미분류’로 빠집니다.</p>`;
+        }
+        function renderRow(sec, title, row, i, yearCats) {
+            const amount = Number(row.amount) || 0;
+            const zeroCls = amount === 0 ? 'amount-zero' : '';
+            if (openRowKey !== `${sec}:${row.id}`) {
+                const chip = needsCategory(sec, row.category) ? '<span class="row-chip is-missing">예산구분 없음</span>'
+                    : row.category ? `<span class="row-chip">${escapeHtml(row.category)}</span>` : '';
+                return `<button class="row-summary" id="row-${sec}-${i}" aria-expanded="false" onclick="openRowEditor('${sec}',${i})">
+                        <span class="row-summary-name">${escapeHtml(row.item || '이름 없는 항목')}${String(row.note || '').trim() ? `<small>${escapeHtml(row.note)}</small>` : ''}</span>
+                        ${chip}
+                        <span class="row-summary-amount ${zeroCls}">${amount.toLocaleString()}원</span>
+                    </button>`;
+            }
+            const label = `${escapeHtml(title)} ${i + 1}번`;
+            const categoryField = sec === 'income' ? ''
+                : sec === 'assets' ? `<input type="text" value="${escapeHtml(row.category || '')}" placeholder="자산구분" aria-label="${label} 자산구분" oninput="updateData('assets',${i},'category',this.value,true)" onchange="updateData('assets',${i},'category',this.value)">`
+                    : renderCategoryField(sec, row, i, yearCats);
+            return `<div class="row-item ${categoryField ? '' : 'single-line'}" id="row-${sec}-${i}" role="group" tabindex="-1" aria-label="${label} 편집">
+                        <div class="row-fields ${categoryField ? '' : 'no-category'}">
+                            <input type="text" value="${escapeHtml(row.item || '')}" placeholder="사용내역" aria-label="${label} 항목명" oninput="updateData('${sec}',${i},'item',this.value,true)" onchange="updateData('${sec}',${i},'item',this.value)">
+                            ${categoryField}
+                        </div>
+                        <div class="row-amount-line">
+                            <input type="text" class="${zeroCls}" value="${amount.toLocaleString()}" aria-label="${label} 금액" ${zeroCls ? 'title="금액이 0원인 항목입니다."' : ''} readonly onclick="openNumpad(this)" onchange="updateData('${sec}',${i},'amount',this.value)">
+                            <button class="row-icon-btn" onclick="openCalculator(this.previousElementSibling)" aria-label="계산기 열기">${CALC_ICON}</button>
+                        </div>
+                        <input type="text" class="row-note" value="${escapeHtml(row.note || '')}" placeholder="비고 입력" aria-label="${label} 비고" oninput="updateData('${sec}',${i},'note',this.value,true)" onchange="updateData('${sec}',${i},'note',this.value)">
+                        <div class="row-actions">
+                            <button class="btn btn-del" onclick="deleteRow('${sec}',${i})">삭제</button>
+                            ${sec === 'assets' ? '' : `<button class="btn btn-secondary" onclick="openRecurringFromRow('${sec}',${i})">${row.recurringRuleId ? '반복 수정' : '반복 설정'}</button>`}
+                            <button class="btn btn-primary" onclick="closeRowEditor('${sec}',${i})">완료</button>
+                        </div>
+                    </div>`;
         }
         function renderSections() {
             const year = currentMonth.split('-')[0];
@@ -1120,38 +1207,17 @@
                     <div class="section-hdr-left" style="color:${conf.color}">${conf.title}</div>
                     <div class="section-hdr-right">${sub.toLocaleString()}원</div>
                 </div>
-                <div class="section-body" id="sec-${conf.id}">
-                    ${list.map((row, i) => {
-                    const hasNote = !!(row.note && row.note.trim());
-                    return `<div class="row-item ${conf.hasCat ? '' : 'single-line'}">
-                        <div class="row-fields ${conf.hasCat ? '' : 'no-category'}">
-                            <input type="text" value="${escapeHtml(row.item || '')}" placeholder="사용내역" aria-label="${escapeHtml(conf.title)} ${i + 1}번 항목명" style="text-align:left" oninput="updateData('${conf.id}',${i},'item',this.value,true)" onchange="updateData('${conf.id}',${i},'item',this.value)">
-                            ${conf.hasCat ? `<select onchange="updateData('${conf.id}',${i},'category',this.value)">
-                                <option value="">예산구분</option>
-                                ${yearCats.map(b => `<option value="${escapeHtml(b.name)}" ${row.category === b.name ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
-                            </select>`: ''}
-                        </div>
-                        <div class="row-amount-line">
-                            <input type="text" class="${Number(row.amount || 0) === 0 ? 'amount-zero' : ''}" value="${(row.amount || 0).toLocaleString()}" aria-label="${escapeHtml(conf.title)} ${i + 1}번 금액" ${Number(row.amount || 0) === 0 ? 'title="금액이 0원인 항목입니다."' : ''} readonly onclick="openNumpad(this)" onchange="updateData('${conf.id}',${i},'amount',this.value)">
-                            <button class="row-icon-btn" onclick="openCalculator(this.previousElementSibling)" aria-label="계산기 열기"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"></rect><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"></path></svg></button>
-                            <button class="row-icon-btn row-menu-btn" onclick="toggleRowActions('${conf.id}',${i})" aria-label="내역 작업 열기" aria-controls="actions-${conf.id}-${i}" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" style="stroke-width:3"></path></svg></button>
-                        </div>
-                        <div class="row-more-actions" id="actions-${conf.id}-${i}">
-                            <button onclick="toggleNote('${conf.id}',${i});toggleRowActions('${conf.id}',${i})"><svg viewBox="0 0 24 24"><path d="M5 4h14v13H9l-4 3z"></path><path d="M8 8h8M8 12h5"></path></svg><span>${hasNote ? '비고 수정' : '비고 추가'}</span></button>
-                            <button class="${row.recurringRuleId ? 'is-active' : ''}" onclick="openRecurringFromRow('${conf.id}',${i})"><svg viewBox="0 0 24 24"><path d="M20 7h-9a5 5 0 0 0-5 5v1"></path><path d="m17 4 3 3-3 3M4 17h9a5 5 0 0 0 5-5v-1"></path><path d="m7 20-3-3 3-3"></path></svg><span>${row.recurringRuleId ? '반복 수정' : '반복 설정'}</span></button>
-                            <button class="danger" onclick="deleteRow('${conf.id}',${i})"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"></path></svg><span>삭제</span></button>
-                        </div>
-                        <div class="note-row ${hasNote ? 'show' : ''}" id="note-${conf.id}-${i}" style="padding-top:4px">
-                            <input type="text" value="${escapeHtml(row.note || '')}" placeholder="비고 입력" style="flex:1;text-align:left" oninput="updateData('${conf.id}',${i},'note',this.value,true)" onchange="updateData('${conf.id}',${i},'note',this.value)">
-                        </div>
-                    </div>`;
-                }).join('')}
+                <div class="section-body ${collapsedSections.has(`sec-${conf.id}`) ? 'collapsed' : ''}" id="sec-${conf.id}">
+                    ${list.map((row, i) => renderRow(conf.id, conf.title, row, i, yearCats)).join('')}
                 </div>
                 <button class="btn btn-add" onclick="addRow('${conf.id}')">+ 내역 추가</button>
             </div>`;
             }).join('') + renderAssetsInDetail();
         }
-        function toggleSection(id) { document.getElementById(id).classList.toggle('collapsed'); }
+        function toggleSection(id) {
+            if (!collapsedSections.delete(id)) collapsedSections.add(id);
+            document.getElementById(id).classList.toggle('collapsed', collapsedSections.has(id));
+        }
 
         function updateData(sec, idx, field, val, live = false) {
             let row; if (sec === 'assets') row = currentData.assets[idx];
@@ -1171,7 +1237,9 @@
             const nr = { id: createRowId(), item: '', amount: 0, note: '', category: '' };
             if (sec === 'assets') { if (!currentData.assets) currentData.assets = []; currentData.assets.push(nr); }
             else currentData.months[currentMonth][sec].push(nr);
+            collapsedSections.delete(`sec-${sec}`);
             render(); saveData();
+            openRowEditor(sec, getRowList(sec).length - 1);
         }
         function deleteRow(sec, idx) {
             if (!confirm('정말로 삭제하겠습니까?')) return;
@@ -1204,28 +1272,8 @@
                     <div class="section-hdr-left" style="color:#0891b2">유동자산</div>
                     <div class="section-hdr-right">${sub.toLocaleString()}원</div>
                 </div>
-                <div class="section-body" id="sec-assets">
-                    ${list.map((row, i) => {
-                const hasNote = !!(row.note && row.note.trim());
-                return `<div class="row-item">
-                        <div class="row-fields">
-                            <input type="text" value="${escapeHtml(row.item || '')}" placeholder="사용내역" style="text-align:left" oninput="updateData('assets',${i},'item',this.value,true)" onchange="updateData('assets',${i},'item',this.value)">
-                            <input type="text" value="${escapeHtml(row.category || '')}" placeholder="자산구분" style="text-align:left" oninput="updateData('assets',${i},'category',this.value,true)" onchange="updateData('assets',${i},'category',this.value)">
-                        </div>
-                        <div class="row-amount-line">
-                            <input type="text" class="${Number(row.amount || 0) === 0 ? 'amount-zero' : ''}" value="${(row.amount || 0).toLocaleString()}" aria-label="유동자산 ${i + 1}번 금액" ${Number(row.amount || 0) === 0 ? 'title="금액이 0원인 항목입니다."' : ''} readonly onclick="openNumpad(this)" onchange="updateData('assets',${i},'amount',this.value)">
-                            <button class="row-icon-btn" onclick="openCalculator(this.previousElementSibling)" aria-label="계산기 열기"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"></rect><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"></path></svg></button>
-                            <button class="row-icon-btn row-menu-btn" onclick="toggleRowActions('assets',${i})" aria-label="자산 작업 열기" aria-controls="actions-assets-${i}" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" style="stroke-width:3"></path></svg></button>
-                        </div>
-                        <div class="row-more-actions two-actions" id="actions-assets-${i}">
-                            <button onclick="toggleNote('assets',${i});toggleRowActions('assets',${i})"><svg viewBox="0 0 24 24"><path d="M5 4h14v13H9l-4 3z"></path><path d="M8 8h8M8 12h5"></path></svg><span>${hasNote ? '비고 수정' : '비고 추가'}</span></button>
-                            <button class="danger" onclick="deleteRow('assets',${i})"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"></path></svg><span>삭제</span></button>
-                        </div>
-                        <div class="note-row ${hasNote ? 'show' : ''}" id="note-assets-${i}" style="padding-top:4px">
-                            <input type="text" value="${escapeHtml(row.note || '')}" placeholder="비고 입력" style="flex:1;text-align:left" oninput="updateData('assets',${i},'note',this.value,true)" onchange="updateData('assets',${i},'note',this.value)">
-                        </div>
-                    </div>`;
-            }).join('')}
+                <div class="section-body ${collapsedSections.has('sec-assets') ? 'collapsed' : ''}" id="sec-assets">
+                    ${list.map((row, i) => renderRow('assets', '유동자산', row, i)).join('')}
                 </div>
                 <button class="btn btn-add" onclick="addRow('assets')">+ 자산 추가</button>
             </div>`;
@@ -1392,7 +1440,7 @@
         }
         function populateRecCat() {
             const sel = document.getElementById('recCategory'); const cv = sel.value;
-            sel.innerHTML = '<option value="">카테고리(선택)</option>';
+            sel.innerHTML = '<option value="">카테고리 (지출은 필수)</option>';
             const year = currentMonth.split('-')[0]; (currentData.budgets[year] || []).forEach(b => { if (b.name && b.name.trim()) { const o = document.createElement('option'); o.value = b.name; o.textContent = b.name; sel.appendChild(o); } });
             if (cv) sel.value = cv;
         }
@@ -1458,6 +1506,7 @@
             const sm = document.getElementById('recStartMonth').value || currentMonth; const em = document.getElementById('recEndMonth').value;
             const note = document.getElementById('recNote').value.trim(); const amt = Number(amtR || '0');
             if (!SECTIONS.includes(sec)) return alert('섹션 오류'); if (!item) return alert('항목 입력');
+            if (needsCategory(sec, cat) && (currentData.budgets[currentMonth.slice(0, 4)] || []).length) return alert('지출은 카테고리를 골라 주세요. 고르지 않으면 요약에서 "미분류"로 빠집니다.');
             if (!isFinite(amt)) return alert('금액 확인'); if (!isValidMonth(sm)) return alert('시작월 확인');
             if (em && !isValidMonth(em)) return alert('종료월 형식 오류'); if (em && em < sm) return alert('종료월이 시작월보다 빠름');
             if (!Array.isArray(currentData.recurringRules)) currentData.recurringRules = [];
@@ -1643,7 +1692,7 @@
 3. 기존 내역을 고치거나 지울 때는 먼저 "현재 내역과 ID 보기"를 확인해. 보이는 달만 나오므로 다른 달은 창을 닫고 화면 위에서 달을 바꿔.
 4. 명령을 한 줄에 하나씩 적고 "미리보기"를 눌러. 오류가 있으면 고쳐서 다시 미리보기 해.
 5. 미리보기 내용을 나에게 보여주고, 내가 확인하면 "적용"을 눌러.
-6. "적용 완료"가 나오면 창을 닫고 "로그인 정보"에서 "클라우드 저장 완료"를 확인해. 결과가 불확실하면 다시 입력하지 말고 현재 내역부터 확인해.
+6. "적용 완료"가 나오면 창을 닫고 "로그인 정보"에서 "저장 완료"와 시각을 확인해. 결과가 불확실하면 다시 입력하지 말고 현재 내역부터 확인해.
 
 명령 형식
 추가 | 월 | 구분 | 항목 | 금액 | 카테고리 | 비고
@@ -1835,7 +1884,7 @@
             const summary = getAmountSummary();
             const el = document.getElementById('monthlyAmountSummary');
             if (!el) return;
-            el.innerHTML = summary.count ? summary.groups.map(g => `<div class="amount-summary-row"><span>${escapeHtml(g.name)}<small>${g.count}건</small></span><strong>${g.amount.toLocaleString()}원</strong></div>`).join('') +
+            el.innerHTML = summary.count ? summary.groups.map(g => `<div class="amount-summary-row ${g.name === '미분류' ? 'is-uncategorized' : ''}"><span>${escapeHtml(g.name)}<small>${g.count}건${g.name === '미분류' ? ' · [내역]에서 예산구분을 골라 주세요' : ''}</small></span><strong>${g.amount.toLocaleString()}원</strong></div>`).join('') +
                 `<div class="report-total"><span>총 지출</span><strong>${summary.total.toLocaleString()}원</strong></div>` : '<div class="empty-state">이달에 입력한 지출이 없습니다.</div>';
         }
         function openAmountReport() {
@@ -1969,6 +2018,7 @@
                 deferredInstallPrompt = event;
                 updateInstallUi();
             });
+            window.addEventListener('online', () => { if (localDataDirty) queueCloudSave(); });
             window.addEventListener('appinstalled', () => {
                 deferredInstallPrompt = null;
                 updateInstallUi('설치가 완료되었습니다.');

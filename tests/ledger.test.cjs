@@ -158,6 +158,8 @@ async function syncedApp() {
             onSnapshot:(ref,callback)=>{globalThis.receiveCloud=callback; return ()=>{};}};`);
     await a.run("startLedgerSync({uid:'test'});");
     a.run("receiveCloud({exists:()=>true,data:()=>({data:initialRemote})});");
+    // Opening the app always shows the real current month; go back to the fixture's month.
+    a.run("currentMonth='2026-09'; render(); localDataDirty=false;");
     return a;
 }
 
@@ -280,4 +282,59 @@ test('numpad ignores a leading 000 and keeps decimals from the calculator', () =
     assert.equal(a.run('numpadValue'), '0');
     a.run("openNumpad({value:'1,234.5'}); numpadBack();");
     assert.equal(a.run('getNumpadNumber()'), 1234);
+});
+
+test('opening the app shows this month even when another month was viewed last', () => {
+    const a = app();
+    a.run("currentData.lastViewedMonth='2025-08'; currentMonth=''; initCurrentView();");
+    const now = new Date();
+    assert.equal(a.run('currentMonth'), `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+    a.run("currentMonth='2026-09'; initCurrentView(false);");
+    assert.equal(a.run('currentMonth'), '2026-09');
+});
+
+test('rows are one-line summaries until opened, and only one editor is open', () => {
+    const a = app();
+    a.run("currentData.budgets['2026']=[{name:'식비',amount:0}]; currentData.months[currentMonth].variable=[{id:'a',item:'점심',category:'식비',amount:1000},{id:'b',item:'택배',amount:5}]; render();");
+    const html = () => a.element('tab-detail').innerHTML;
+    assert.doesNotMatch(html(), /<input|<select/);
+    assert.equal(html().match(/예산구분 없음/g).length, 1);
+    a.run("openRowEditor('variable',0); openRowEditor('variable',1);");
+    assert.equal(html().match(/<select/g).length, 1);
+    a.run("closeRowEditor('variable',1);");
+    assert.equal(a.alerts.length, 1);
+    assert.match(html(), /<select/);
+    a.run("updateData('variable',1,'category','식비'); closeRowEditor('variable',1);");
+    assert.doesNotMatch(html(), /<select|예산구분 없음/);
+});
+
+test('recurring expenses need a category but income does not', () => {
+    const a = app();
+    a.element('recItem').value = '월세'; a.element('recAmount').value = '100'; a.element('recStartMonth').value = '2026-09';
+    a.element('recSection').value = 'common';
+    a.run("currentData.budgets['2026']=[{name:'식비',amount:0}]; saveRecurringRule();");
+    assert.equal(a.run('currentData.recurringRules.length'), 0);
+    a.element('recSection').value = 'income';
+    a.run('populateRecCat = () => {}; saveRecurringRule();');
+    assert.equal(a.run('currentData.recurringRules.length'), 1);
+});
+
+test('a finished save shows its time and stays shown while a field has focus', async () => {
+    const a = await syncedApp();
+    // Firestore hands map keys back sorted, unlike the order used locally.
+    a.run(`const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sortKeys(v[k])])):v;
+        delete currentData.lastViewedMonth; lastSyncedData=cloneData(currentData);
+        globalThis.stored=sortKeys(currentData);
+        document.activeElement={matches:()=>true};
+        firebaseServices.serverTimestamp=()=>0;
+        firebaseServices.runTransaction=async(db,callback)=>callback({
+            get:async()=>({exists:()=>true,data:()=>({data:stored})}), set:(ref,payload)=>{stored=sortKeys(payload.data);}});
+        updateData('variable',0,'category','생활/쇼핑');`);
+    assert.match(a.element('authStatus').textContent, /저장 중/);
+    await a.run('saveCloudData()');
+    assert.match(a.element('authStatus').textContent, /^저장 완료 \d{2}:\d{2}:\d{2}/);
+    assert.equal(a.run('localDataDirty'), false);
+    a.run('receiveCloud({exists:()=>true,data:()=>({data:stored,updatedBy:SYNC_CLIENT_ID})});');
+    assert.match(a.element('authStatus').textContent, /^저장 완료/);
+    assert.equal(a.run('localDataDirty'), false);
 });
